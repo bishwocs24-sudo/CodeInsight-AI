@@ -16,6 +16,7 @@ from app.core.config import get_settings
 from app.main import app
 from app.models.automation import ReviewJob
 from app.platform_review import jobs
+from app.platform_review.limits import bounded_process
 from app.platform_review.evidence import Source, added_lines, validate_ai
 from app.platform_review.github_app import GitHubApp, StaleReview
 from app.platform_review.pipeline import ai_review
@@ -240,7 +241,14 @@ class AutomationApiTests(unittest.TestCase):
         job_id = self.enqueue()
         api = f"/automation/jobs/{job_id}"
         self.assertEqual(self.client.get(api, headers=self.other).status_code, 404)
-        jobs.execute(job_id)
+        # Keep diagnostics for this synthetic fixture visible when the external tool fails in CI.
+        def checked_scanner(*args, **kwargs):
+            code, output, errors = bounded_process(*args, **kwargs)
+            self.assertEqual(code, 0, (errors + output)[-5000:].decode(errors="replace"))
+            return code, output, errors
+
+        with patch("app.platform_review.scanner.bounded_process", side_effect=checked_scanner):
+            jobs.execute(job_id)
         detail = self.client.get(api, headers=self.auth).json()
         self.assertEqual(detail["status"], "completed", detail)
         self.assertEqual(detail["result"]["semgrep"], "completed")
