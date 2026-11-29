@@ -24,6 +24,13 @@ from app.platform_review.sandbox import verify_python
 from app.platform_review.scanner import scan
 
 
+def check_fixture_tool(*args, **kwargs):
+    code, output, errors = bounded_process(*args, **kwargs)
+    if code or not output.strip():
+        raise AssertionError(f"Scanner exit {code}: {(errors + output)[-5000:]!r}")
+    return code, output, errors
+
+
 class EvidenceTests(unittest.TestCase):
     def test_diff_right_side_mapping(self):
         diff = "@@ -2,3 +2,3 @@\n context\n-old\n+new\n tail\n@@ -10,0 +11 @@\n++literal\n"
@@ -64,7 +71,8 @@ class EvidenceTests(unittest.TestCase):
 
     def test_real_semgrep_uses_stable_rule_ids_and_added_lines(self):
         code = "def fresh(xs=[]):\n    return xs\n\ndef unchanged(xs=[]):\n    return xs\n"
-        rows, status = scan([Source("demo.py", code, {1: "def fresh(xs=[]):"})])
+        with patch("app.platform_review.scanner.bounded_process", side_effect=check_fixture_tool):
+            rows, status = scan([Source("demo.py", code, {1: "def fresh(xs=[]):"})])
         self.assertEqual(status, "completed")
         self.assertEqual([(item["rule_id"], item["line"]) for item in rows],
                          [("python-mutable-default", 1)])
@@ -241,13 +249,7 @@ class AutomationApiTests(unittest.TestCase):
         job_id = self.enqueue()
         api = f"/automation/jobs/{job_id}"
         self.assertEqual(self.client.get(api, headers=self.other).status_code, 404)
-        # Keep diagnostics for this synthetic fixture visible when the external tool fails in CI.
-        def checked_scanner(*args, **kwargs):
-            code, output, errors = bounded_process(*args, **kwargs)
-            self.assertEqual(code, 0, (errors + output)[-5000:].decode(errors="replace"))
-            return code, output, errors
-
-        with patch("app.platform_review.scanner.bounded_process", side_effect=checked_scanner):
+        with patch("app.platform_review.scanner.bounded_process", side_effect=check_fixture_tool):
             jobs.execute(job_id)
         detail = self.client.get(api, headers=self.auth).json()
         self.assertEqual(detail["status"], "completed", detail)
