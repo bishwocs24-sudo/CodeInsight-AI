@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { SarifViewer } from "./sarif-viewer";
 import { Code2, Download, FileUp, ScanLine, ShieldCheck } from "lucide-react";
 
 const languages = [
@@ -144,7 +145,7 @@ export function Scanner({ workspaceUser }: { workspaceUser?: WorkspaceUser } = {
           ruleId: finding.rule_id,
           ...(finding.disposition ? { properties: { disposition: finding.disposition } } : {}),
           ...(finding.disposition === "dismissed" ? { suppressions: [{ kind: "external", status: "accepted" }] } : {}),
-          level: finding.severity === "high" ? "error" : "warning",
+          level: finding.severity === "high" ? "error" : finding.severity === "low" ? "note" : "warning",
           message: { text: finding.message },
           locations: [{ physicalLocation: {
             artifactLocation: { uri: encodeURIComponent(filename) },
@@ -256,6 +257,7 @@ export function Scanner({ workspaceUser }: { workspaceUser?: WorkspaceUser } = {
           </div>
         </section>
       </div>
+      <SarifViewer />
       {workspaceUser && <section className="queue-panel mt-6 p-5" aria-labelledby="saved-heading">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 id="saved-heading" className="text-xl font-semibold">Saved reviews</h2>
