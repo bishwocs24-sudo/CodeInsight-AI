@@ -1,0 +1,48 @@
+name: CodeGuard pull request review
+on:
+  pull_request:
+    branches: [codeguard-vercel-demo]
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: codeguard-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: codeinsight-ai/backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the base revision's review tools
+        run: |
+          python -m pip install -r requirements.txt
+          python -m venv .scanner
+          .scanner/bin/pip install -r requirements-scanner.txt
+      - name: Review added lines
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_AI_ENABLED: "false"
+          SEMGREP_BINARY: .scanner/bin/semgrep
+        run: python -m app.platform_review.actions_review
+      - name: Publish SARIF
+        if: ${{ !cancelled() && hashFiles('codeinsight-ai/backend/pull-review.sarif') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: codeguard-pr-${{ github.event.pull_request.number }}
+          path: codeinsight-ai/backend/pull-review.sarif
+          retention-days: 7
+          if-no-files-found: error

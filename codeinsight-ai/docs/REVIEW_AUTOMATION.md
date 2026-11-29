@@ -2,6 +2,12 @@
 
 Open **Dashboard → Review queue** to submit a snippet, inspect the source and severity of each finding, suppress false positives, and export SARIF. The same queue shows pull request reviews for the configured GitHub App operator. Existing interactive analyses, GitHub imports, history, analytics, account settings, and PDF export use their original routes.
 
+## Run reviews on GitHub Actions
+
+Pull requests targeting `codeguard-vercel-demo` start the **CodeGuard pull request review** check. The job checks out the base revision's reviewer, reads changed source through GitHub's API, and analyzes added lines with the static engine and bundled Semgrep rules. It uses the workflow's read-only token. The job summary shows scan coverage and status. Download the SARIF artifact on the run page for individual findings. An incomplete Semgrep run fails the check and retains available results.
+
+This workflow runs independently of the signed-in workspace. To publish inline comments or display jobs in the dashboard, configure the GitHub App and worker described below. The separate **Verification** workflow runs backend and frontend checks, including the isolated Docker test, Google sign-in fixtures, and SARIF regression benchmark.
+
 ## Start locally
 
 Use Linux with Python 3.12, Node.js 22 or newer, and `prlimit` from util-linux. From the repository root, start PostgreSQL and Redis with `docker compose up -d db redis`. Then run:
