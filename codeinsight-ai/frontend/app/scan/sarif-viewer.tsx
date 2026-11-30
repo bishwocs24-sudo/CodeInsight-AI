@@ -28,7 +28,7 @@ export function SarifViewer() {
 
   const query = filter.trim().toLowerCase();
   const visible = report?.findings.filter(f => [f.rule, f.path, f.message, f.level].some(v => v.toLowerCase().includes(query))) ?? [];
-  return <details className="queue-panel mt-6 p-5">
+  return <details id="pull-request-report" className="queue-panel mt-6 p-5">
     <summary className="cursor-pointer text-xl font-semibold">Open a pull request report</summary>
     <p className="mt-3 text-sm text-slate-300">Extract the SARIF file from the CodeGuard artifact in GitHub Actions. The report opens in your browser.</p>
     <label className="mt-4 block text-sm font-medium">SARIF report

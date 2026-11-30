@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { findingCounts, matchesFinding, sourceLineRange, type FindingFilter } from "@/lib/review-triage";
 import { SarifViewer } from "./sarif-viewer";
 import { Code2, Download, FileUp, ScanLine, ShieldCheck } from "lucide-react";
 
@@ -75,6 +76,8 @@ export function Scanner({ workspaceUser }: { workspaceUser?: WorkspaceUser } = {
     setHistoryError("");
     try {
       const report = await workspaceRequest<Review>("/api/reviews?id=" + encodeURIComponent(file.id));
+      setScannedSource(null);
+      setFindingFilter("all");
       setReview(report);
       setSavedReport(report);
       document.getElementById("scanner-results")?.scrollIntoView({ block: "center" });
@@ -88,6 +91,22 @@ export function Scanner({ workspaceUser }: { workspaceUser?: WorkspaceUser } = {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const input = useRef<HTMLInputElement>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const [scannedSource, setScannedSource] = useState<string | null>(null);
+  const [findingFilter, setFindingFilter] = useState<FindingFilter>("all");
+  const findings = review?.data.findings ?? [];
+  const counts = findingCounts(findings);
+  const visibleCount = findings.filter(finding => matchesFinding(finding, findingFilter)).length;
+
+  function revealSource(line: number) {
+    const field = editor.current;
+    if (!field || scannedSource !== code) return;
+    const range = sourceLineRange(code, line);
+    if (!range) return;
+    field.focus();
+    field.setSelectionRange(range.start, range.end);
+    field.scrollTop = (line - 1) * (Number.parseFloat(getComputedStyle(field).lineHeight) || 24);
+  }
   const bytes = new TextEncoder().encode(code).length;
 
   async function loadFile(file: File) {
@@ -123,6 +142,8 @@ export function Scanner({ workspaceUser }: { workspaceUser?: WorkspaceUser } = {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "The scan failed. Try again.");
       const defaultName = `snippet.${languages.find((item) => item.id === language)?.extensions[0] ?? "txt"}`;
+      setScannedSource(code);
+      setFindingFilter("all");
       setReview({ data, filename: filename || defaultName });
     } catch (cause) {
       const message = cause instanceof Error && cause.constructor === Error
@@ -157,7 +178,7 @@ export function Scanner({ workspaceUser }: { workspaceUser?: WorkspaceUser } = {
     const url = URL.createObjectURL(new Blob([JSON.stringify(sarif, null, 2)], { type: "application/sarif+json" }));
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = "codeguard-review.sarif";
+    anchor.download = filename.replace(/[^a-zA-Z0-9._-]/g, "_") + ".sarif";
     anchor.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
   }
@@ -171,16 +192,21 @@ export function Scanner({ workspaceUser }: { workspaceUser?: WorkspaceUser } = {
           <Link href="/login" className="queue-secondary">{workspaceUser ? "My account" : "Sign in"}</Link>
         </div>
       </nav>
-      <header className="my-8 sm:my-11">
+      <header className="scanner-overview my-7 rounded-2xl border p-5 sm:p-8">
         <h1 className="text-4xl font-semibold tracking-tight sm:text-5xl">{workspaceUser ? "Review workspace" : "Live code scanner"}</h1>
         {workspaceUser && <p className="mt-2 text-sm text-teal-200">{workspaceUser.name || workspaceUser.email}</p>}
         <p className="mt-3 max-w-2xl text-slate-300">Paste a snippet or upload a source file to find issues and inspect the lines behind each finding.</p>
+        <div className="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-sm">
+          <a className="queue-link" href="#source-code">Source editor</a>
+          <a className="queue-link" href="#pull-request-report">Pull request reports</a>
+          {workspaceUser && <a className="queue-link" href="#saved-heading">Saved reviews</a>}
+        </div>
       </header>
       <div className="scanner-grid">
         <form className="queue-panel min-w-0 overflow-hidden" onSubmit={(event) => { event.preventDefault(); void scan(); }}>
           <fieldset disabled={pending} className="min-w-0">
             <div className="scanner-panel-header">
-              <h2 className="flex items-center gap-2 font-semibold"><Code2 size={18} aria-hidden className="text-teal-300" /> Source code</h2>
+              <h2 id="source-code" className="flex items-center gap-2 font-semibold"><Code2 size={18} aria-hidden className="text-teal-300" /> Source code</h2>
               <div className="flex flex-wrap gap-2">
                 <button type="button" className="queue-secondary" onClick={() => {
                   setLanguage("python"); setCode(example); setFilename(""); setReview(null); setError("");
@@ -204,7 +230,7 @@ export function Scanner({ workspaceUser }: { workspaceUser?: WorkspaceUser } = {
                 {filename && <span className="break-all text-sm text-slate-400">{filename}</span>}
               </div>
               <label htmlFor="scanner-code" className="sr-only">Source code to scan</label>
-              <textarea id="scanner-code" className="scanner-editor" value={code}
+              <textarea ref={editor} wrap="off" id="scanner-code" className="scanner-editor" value={code}
                 onChange={(event) => { setCode(event.target.value); setReview(null); setError(""); }}
                 spellCheck={false} placeholder="Paste your source code here" />
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
@@ -224,19 +250,32 @@ export function Scanner({ workspaceUser }: { workspaceUser?: WorkspaceUser } = {
               onClick={() => void saveReport(review)}>{saving ? "Saving…" : savedReport === review ? "Saved" : "Save report"}</button>}
             {review && <button type="button" className="queue-secondary" onClick={() => exportReport(review)}><Download size={16} aria-hidden /> SARIF</button>}
           </div>
-          <div className="p-4 sm:p-5" aria-live="polite" aria-busy={pending}>
-            {!review && <p className="text-slate-400">{pending ? "Analyzing source…" : "Run a scan to see severity, rule IDs, and source lines."}</p>}
+          <div className="p-4 sm:p-5" aria-busy={pending}>
+            {!review && <p role="status" className="scanner-empty text-slate-400">{pending ? "Analyzing source…" : "Run a scan to see severity, rule IDs, and source lines."}</p>}
             {review && <>
               <p className="mb-4 break-all text-sm text-slate-300">{review.filename} · {review.data.finding_count} {review.data.finding_count === 1 ? "finding" : "findings"} across {review.data.lines_of_code} lines</p>
               {review.data.errors.map((diagnostic) => <p key={diagnostic} className="mb-3 text-sm text-amber-300">{diagnostic}</p>)}
               {review.data.finding_count > review.data.findings.length && <p className="mb-3 text-sm text-amber-300">Showing the first {review.data.findings.length} findings.</p>}
               {review.data.finding_count === 0 && review.data.errors.length === 0 && <p className="text-teal-200">No issues matched the available rules.</p>}
+              {findings.length > 0 && <>
+                <div className="scanner-filters">
+                  {(["all", "high", "medium", "low", ...(workspaceUser ? ["open", "confirmed", "dismissed"] : [])] as FindingFilter[]).map(option =>
+                    <button key={option} type="button" aria-pressed={findingFilter === option} onClick={() => setFindingFilter(option)}>
+                      {option} <span>{counts[option]}</span>
+                    </button>)}
+                </div>
+                <p role="status" className="mb-3 text-xs text-slate-400">Showing {visibleCount} of {findings.length} findings</p>
+                {visibleCount === 0 && <p className="scanner-empty">No findings match this filter.</p>}
+              </>}
               <ul className="grid gap-3">
-                {review.data.findings.map((finding, index) => (
+                {review.data.findings.map((finding, index) => matchesFinding(finding, findingFilter) && (
                   <li key={`${finding.rule_id}-${finding.line}-${index}`} className="rounded-lg border border-slate-700 bg-slate-950/60 p-3">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className={`queue-severity severity-${finding.severity}`}>{finding.severity}</span>
-                      <span className="text-xs text-slate-400">{finding.rule_id} · line {finding.line}</span>
+                      <span className="text-xs text-slate-400">{finding.rule_id}</span>
+                      {scannedSource === code && !pending
+                        ? <button type="button" className="queue-link text-xs" onClick={() => revealSource(finding.line)}>Go to line {finding.line}</button>
+                        : <span className="text-xs text-slate-400">Line {finding.line}</span>}
                     </div>
                     <p className="mt-2 text-sm font-medium">{finding.message}</p>
                     <pre className="mt-2 overflow-x-auto rounded bg-slate-950 p-2 text-xs text-teal-200"><code>{finding.evidence}</code></pre>

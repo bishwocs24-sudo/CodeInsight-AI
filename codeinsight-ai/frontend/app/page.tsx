@@ -23,7 +23,7 @@ const workflow = [
 export default function LandingPage() {
   return (
     <main className="queue-workspace max-w-6xl px-5 py-6 sm:px-8">
-      <nav className="flex items-center justify-between gap-4 py-2" aria-label="Main">
+      <nav className="flex flex-wrap items-center justify-between gap-4 py-2" aria-label="Main">
         <Link href="/" className="flex items-center gap-2 font-semibold">
           <ShieldCheck className="text-teal-300" size={21} aria-hidden /> CodeGuard AI
         </Link>
@@ -36,14 +36,15 @@ export default function LandingPage() {
             Code reviews with line-level evidence
           </h1>
           <p className="mt-5 max-w-xl text-base leading-7 text-slate-300">
-            Scan source code for security and reliability issues, inspect the affected lines, and export the results.
+            Find security and reliability issues in source code. Inspect the affected lines, triage findings, and share a report.
           </p>
           <div className="mt-7 flex flex-wrap gap-3">
-            <Link href={process.env.NEXT_PUBLIC_DEMO_ONLY === "1" ? "/scan" : "/dashboard/review-queue"} className="queue-primary">Start a code scan</Link>
+            <Link href={hosted ? "/scan/" : "/dashboard/review-queue"} className="queue-primary">Start a code scan</Link>
             <Link href="/demo" className="queue-secondary">Explore a sample review</Link>
+            {hosted && <Link href="/scan/#pull-request-report" className="queue-secondary">Open a SARIF report</Link>}
           </div>
         </div>
-        <aside className="queue-panel min-w-0 p-5" aria-label="Example of a review finding">
+        <aside className="release-evidence queue-panel min-w-0 p-5" aria-label="Example of a review finding">
           <div className="flex flex-wrap items-center gap-2">
             <span className="queue-severity severity-medium">Medium</span>
             <span className="queue-source">{hosted ? "Python · PY005" : "Semgrep"}</span>
