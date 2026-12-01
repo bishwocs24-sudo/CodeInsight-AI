@@ -6,11 +6,12 @@ Routes and repositories never call it directly - that's what keeps
 this swappable without touching the rest of the app.
 
 Currently backed by Google AI Studio (Gemini) over its REST API via
-httpx, since Gemini's free tier (no credit card, ~1500 req/day on
-Flash) is generous enough for local development and testing.
+httpx.
 """
 import json
 import logging
+from random import random
+from time import sleep
 
 import httpx
 
@@ -65,30 +66,45 @@ class AIService:
         if builder is None:
             raise AIServiceError(f"Unknown review_type: {review_type}")
 
-        prompt = builder(language, code)
-        url = f"{GEMINI_API_BASE}/{model or self._model}:generateContent"
+        primary_model = model or self._model
+        fallback_model = (
+            "gemini-3.8-flash"
+            if primary_model == "gemini-3.5-flash-lite"
+            else "gemini-3.5-flash-lite"
+        )
+        payload = {
+            "contents": [{"parts": [{"text": builder(language, code)}]}],
+            "generationConfig": {
+                "temperature": 0.2,
+                "maxOutputTokens": 4096,
+                "responseMimeType": "application/json",
+            },
+        }
 
-        try:
-            response = self._client.post(
-                url,
-                params={"key": self._api_key},
-                json={
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {
-                        "temperature": 0.2,
-                        "maxOutputTokens": 4096,
-                        "responseMimeType": "application/json",
-                    },
-                },
-            )
-            response.raise_for_status()
-        except httpx.HTTPStatusError as exc:
-            logger.exception("Gemini API returned an error status")
-            detail = exc.response.text[:300]
-            raise AIServiceError(f"AI provider request failed ({exc.response.status_code}): {detail}") from exc
-        except Exception as exc:  # network errors, timeouts, etc.
-            logger.exception("Gemini API call failed")
-            raise AIServiceError(f"AI provider request failed: {exc}") from exc
+        for attempt, selected_model in enumerate((primary_model, primary_model, fallback_model)):
+            url = f"{GEMINI_API_BASE}/{selected_model}:generateContent"
+            try:
+                response = self._client.post(
+                    url,
+                    headers={"x-goog-api-key": self._api_key},
+                    json=payload,
+                )
+                response.raise_for_status()
+                break
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code
+                logger.warning("Gemini model %s returned HTTP %s", selected_model, status)
+                if status != 503:
+                    raise AIServiceError(f"AI provider request failed (HTTP {status}).") from None
+                if attempt == 2:
+                    raise AIServiceError(
+                        "Gemini is temporarily overloaded. Try the review again shortly."
+                    ) from None
+                sleep(1 + random())
+
+            except httpx.RequestError:
+                logger.warning("Gemini API connection failed")
+                raise AIServiceError("AI provider connection failed.") from None
 
         data = response.json()
         raw_text = self._extract_text(data)
